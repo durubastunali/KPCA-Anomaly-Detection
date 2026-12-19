@@ -48,7 +48,7 @@ AUC averaged over the repetitions is reported ("supervised setting"), with the t
 
 ### Data
 
-Downloaded automatically into `data/raw/` (urllib, `curl` fallback). Nominal class is the class whose size
+Included in the repository under `data/raw/` (if a file is missing it is downloaded again: urllib, `curl` fallback). Nominal class is the class whose size
 matches Table 2, every other class is an anomaly. Features are min-max scaled to [0, 1].
 
 | Dataset | Source | Nominal / anomalies |
