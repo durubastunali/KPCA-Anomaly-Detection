@@ -3,6 +3,5 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-data/raw/
 src/ML2627_TP.pdf
 results/benchmark_log.txt
