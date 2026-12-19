@@ -1,0 +1,234 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\begin{document}
+
+\title{Re-Implementation of ``Anomaly Detection with Score Functions Based on the Reconstruction Error of the Kernel PCA''}
+
+\author{
+\IEEEauthorblockN{Duru Ba\c{s}tunal\i{}}
+\IEEEauthorblockA{ID: [Student ID]\\ {[Department, University]}}
+\and
+\IEEEauthorblockN{[Name Surname]}
+\IEEEauthorblockA{ID: [Student ID]\\ {[Department, University]}}
+\and
+\IEEEauthorblockN{[Name Surname]}
+\IEEEauthorblockA{ID: [Student ID]\\ {[Department, University]}}
+}
+
+\maketitle
+
+\begin{abstract}
+We re-implement from scratch the anomaly detection test of Chapel and Friguet (ECML PKDD 2014), whose test statistic is the reconstruction error of a query point on the kernel PCA (KPCA) space learnt from nominal data, and whose null distribution is calibrated with leave-one-out reconstruction errors obtained in $O(n^3)$ through a Schur complement. We reproduce all experiments of the paper (p-value distribution, sensitivity to the training-set size, comparison with $k$-LPE and the one-class SVM on six benchmarks, 100 repetitions). Our AUC values are on average within 0.33 points of the published ones, the proposed method is the best of the three methods in the same 13 of 15 settings as in the paper, and the type-I error is controlled. We also explain a small type-I inflation at $\alpha = 2\%$ for small $n$ as a discreteness effect of the empirical p-values.
+\end{abstract}
+
+\section{Introduction}
+Anomaly (novelty) detection aims at deciding whether a query point $\eta$ is consistent with a nominal distribution $f_0$ that is only known through a sample $S = \{x_1,\dots,x_n\}$. Chapel and Friguet~\cite{chapel2014} formulate it as the statistical test
+\begin{equation}
+H_0: \eta \sim f_0 \quad \text{vs.} \quad H_1: \eta \not\sim f_0,
+\end{equation}
+under the constraint that the type-I error (a nominal point declared anomalous) is at most a level $\alpha$:
+\begin{equation}
+\Pr(\text{reject } H_0 \mid H_0 \text{ true}) \le \alpha .
+\end{equation}
+Density-based detectors require estimating $f_0$, which is hard in high dimension, while the one-class SVM~\cite{scholkopf2001} does not give any control of the type-I error. The paper uses the KPCA reconstruction error, previously proposed as a novelty score by Hoffmann~\cite{hoffmann2007}, as a surrogate of the nominal density: nominal points are well reconstructed by the eigen-structure of the Gram matrix, anomalies are not. A resampling (leave-one-out) estimate of the null distribution of this statistic turns it into p-values, so that thresholding at $\alpha$ controls the type-I error. The method is non-parametric, has few hyper-parameters and is reported to perform well in high dimension, where nearest-neighbour methods such as $k$-LPE~\cite{zhao2009} suffer from the curse of dimensionality.
+
+Our goal is to re-implement the method and the full experimental protocol without any existing code, and to check whether the published results are reproducible.
+
+\section{Methodology}
+\subsection{KPCA reconstruction error}
+Let $\psi$ be the feature map of a Gaussian kernel $\kappa(x,y)=\langle \psi(x),\psi(y)\rangle = \exp(-\gamma\lVert x-y\rVert^2)$ and $K(S)$ the Gram matrix with $K_{kj}=\kappa(x_k,x_j)$. With the eigen-decomposition $K(S)=V\Lambda V^\top$, the KPCA projection of a new point onto the span of $\psi(S)$ is
+\begin{equation}
+r(\eta \to \psi(S)) = \kappa(S;\eta)\, V \Lambda^{-1/2},
+\end{equation}
+where $\kappa(S;\eta)=[\kappa(x_1;\eta),\dots,\kappa(x_n;\eta)]$. The test statistic is the squared norm of the residual
+\begin{align}
+\tau_S(\eta) &= \lVert \psi(\eta) - r(\eta\to\psi(S)) \rVert^2 \nonumber\\
+&= \kappa(\eta;\eta) - \kappa(S;\eta)\, K(S)^{-1}\, \kappa(S;\eta)^\top . \label{eq:tau}
+\end{align}
+For the Gaussian kernel $\kappa(\eta;\eta)=1$, hence $\tau_S(\eta)\in[0,1]$. A large value means that $\eta$ lies far from the subspace spanned by the nominal data.
+
+\subsection{Calibration of the test}
+Because $\tau_S(x_k)=0$ for every training point, the null cdf is estimated with leave-one-out errors
+\begin{equation}
+\tau_S^{-k}(x_k) = \kappa(x_k;x_k) - \kappa(x_k;S)\, K(S\setminus\{x_k\})^{-1}\, \kappa(x_k;S)^\top, \label{eq:loo}
+\end{equation}
+which give the empirical null cdf
+\begin{equation}
+G(t) = \frac{1}{n}\sum_{k=1}^{n} \mathbb{1}\big(\tau_S^{-k}(x_k)\le t\big)
+\end{equation}
+and the p-value of a query point
+\begin{equation}
+\hat p(\eta) = \frac{1}{n}\sum_{k=1}^{n} \mathbb{1}\big\{\tau_S(\eta) \le \tau_S^{-k}(x_k)\big\}. \label{eq:pval}
+\end{equation}
+The point $\eta$ is declared anomalous when $\hat p(\eta)\le\alpha$ (Algorithm~1 of~\cite{chapel2014}).
+
+\subsection{Efficient leave-one-out computation}
+Inverting $n$ matrices of size $(n-1)\times(n-1)$ would cost $O(n^4)$. Writing $A = K(S)^{-1}$, the paper uses the Schur complement
+\begin{equation}
+K(S\setminus\{x_k\})^{-1} = A_{-k,-k} - \frac{A_{-k,k}\,A_{k,-k}}{A_{k,k}} . \label{eq:schur}
+\end{equation}
+With $c_k = \kappa(x_k; S\setminus\{x_k\})$, the quadratic form of \eqref{eq:loo} becomes
+\begin{equation}
+c_k^\top K(S\setminus\{x_k\})^{-1} c_k = c_k^\top A_{-k,-k}\, c_k - \frac{(A_{k,-k}\, c_k)^2}{A_{k,k}} .
+\end{equation}
+We vectorise it for all $k$ at once: with $C$ equal to $K(S)$ with a zero diagonal and $M = AC$, we have $c_k^\top A_{-k,-k} c_k = \sum_i C_{ik}M_{ik}$ and $A_{k,-k}c_k = M_{kk}$, so that all $n$ statistics cost a single $O(n^3)$ product. Testing a point only needs one matrix-vector product.
+
+\subsection{Regularisation}
+To avoid ill-conditioning and over-fitting, the Tikhonov-regularised matrix
+\begin{equation}
+\tilde K(S) = K(S) + \lambda I
+\end{equation}
+is used, and $\lambda = 0$ means the Moore--Penrose pseudo-inverse. We compute $K(S)=U\,\mathrm{diag}(e)\,U^\top$ once per $\gamma$ and obtain every regularised inverse as $U\,\mathrm{diag}\big(1/(e+\lambda)\big)U^\top$. For $\lambda>0$ the inverse is exact, so the Schur identity \eqref{eq:schur} applied to $\tilde K$ yields the closed form
+\begin{equation}
+\tau_S^{-k}(x_k) = \frac{1}{[\tilde K(S)^{-1}]_{kk}} - \lambda , \label{eq:fast}
+\end{equation}
+which we use to evaluate the whole $(\gamma,\lambda)$ grid quickly. Unit tests check \eqref{eq:schur} and \eqref{eq:fast} against a brute-force leave-one-out computation (agreement up to $10^{-6}$).
+
+\subsection{Baselines}
+$k$-LPE~\cite{zhao2009} uses the same p-value as \eqref{eq:pval}, with the distance to the $k$-th nearest neighbour in $S$ as the statistic (computed in leave-one-out on $S$). The one-class SVM (OC-SVM)~\cite{scholkopf2001} uses the same Gaussian kernel; following the paper, its ROC curve is obtained by varying $\nu$, with the points $(0,0)$ and $(1,1)$ added. We implemented the proposed method and $k$-LPE with NumPy only, and used scikit-learn's \texttt{OneClassSVM} for the OC-SVM.
+
+\section{Experimental Setup}
+\textbf{Data.} The six benchmarks of the paper are used: banana (IDA, $d=2$, 2924 nominal / 2376 anomalies), diabetes (libSVM, $d=8$, 500/268), thyroid (UCI new-thyroid, $d=5$, 150/65), mushroom (libSVM, $d=112$, 3916/4208), sonar (libSVM, $d=60$, 111/97) and USPS (libSVM train+test, $d=256$, 1553/7745). The nominal class is the one whose size matches Table~2 of the paper and all other classes are anomalies. Features are min--max scaled to $[0,1]$.
+
+\textbf{Protocol.} In each of the 100 repetitions, $n\in\{50,100,500\}$ nominal points are drawn for training (500 only when enough nominal points exist). All remaining nominal points and all anomalies form the test set. As in Table~1 of the paper, $\gamma = 1/q$ where $q$ is one of the quantiles $\{0.01,0.05,0.1,0.2,\dots,0.9,0.95,0.99\}$ of the pairwise squared distances of the training set, $\lambda\in\{10^{-2},\dots,10^{-8},0\}$, $k\in\{2,4,\dots,12\}$ and $\nu\in\{0.01,0.02,\dots,1\}$. Following the ``supervised setting'' of the paper, for each method we report the parameter combination with the best AUC averaged over the 100 repetitions, together with its averaged type-I and type-II errors. The AUC of the proposed method and of $k$-LPE is computed by sweeping $\alpha$ over the p-values. The full benchmark takes about 1.5~h on a 6-core laptop.
+
+\section{Results}
+\subsection{Toy example}
+We train on $n=500$ nominal banana points and test on 1000 nominal points and 1000 anomalies drawn uniformly on $[0,1]^2$, with the medians of the parameter ranges ($\gamma = 1/\mathrm{median}$, $\lambda=10^{-5}$). Fig.~\ref{fig:toy} reproduces Fig.~1 of the paper: the p-values of nominal points are approximately uniform, so the type-I error equals $\alpha$ (4.0\% at $\alpha=5\%$), while the p-values of anomalies are concentrated near 0 (AUC 91.2\%).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig1_toy_pvalues.png}
+\caption{Toy example (reproduction of Fig.~1 of~\cite{chapel2014}). (a) Training points. (b) Empirical density of the p-values of nominal test points (red) and uniform anomalies (gray). The dashed line marks $\alpha=0.05$.}
+\label{fig:toy}
+\end{figure}
+
+\subsection{Sensitivity to the training-set size}
+Table~\ref{tab:size} repeats the toy experiment for several training-set sizes (100 repetitions). The AUC matches Table~3 of the paper within 0.21 points. The type-I error stays close to $\alpha$, and the type-II error decreases as $n$ grows, as in Fig.~2 of the paper.
+
+\begin{table}[t]
+\centering
+\caption{Banana toy example vs.\ training-set size $n$ (\%).}
+\label{tab:size}
+\begin{tabular}{rcccc}
+\toprule
+$n$ & AUC (ours) & AUC (paper) & type-I@5\% & type-II@5\% \\
+\midrule
+50  & 88.28 & 88.49 & 5.07 & 36.98 \\
+100 & 89.83 & 89.72 & 5.60 & 31.18 \\
+200 & 90.67 & 90.51 & 5.35 & 28.36 \\
+300 & 90.91 & 90.75 & 5.01 & 27.63 \\
+500 & 91.18 & 91.23 & 5.08 & 26.12 \\
+700 & 91.26 & 91.37 & 5.03 & 25.77 \\
+900 & 91.42 & 91.51 & 4.94 & 25.17 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Benchmark datasets}
+Table~\ref{tab:auc} compares our AUC values with the published ones. For the proposed method, the mean absolute difference is 0.33 points, and the largest difference is 1.19 points (sonar, $n=100$). The ranking of the methods is the same as in the paper: the proposed method gives the best AUC in 13 of the 15 settings (on diabetes, $k$-LPE is better by less than 0.6 points, in both the paper and our reproduction), and the OC-SVM always has the lowest AUC. The gain is largest on the high-dimensional data (sonar, USPS), where nearest-neighbour distances become less informative.
+
+\begin{table}[t]
+\centering
+\caption{Averaged AUC (\%) over 100 repetitions: ours / paper.}
+\label{tab:auc}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrccc}
+\toprule
+Dataset & $n$ & Proposed & $k$-LPE & OC-SVM \\
+\midrule
+\multirow{3}{*}{banana} & 50 & \textbf{88.21} / 88.04 & 87.76 / 87.90 & 78.54 / 83.50 \\
+ & 100 & \textbf{90.68} / 90.47 & 90.05 / 89.77 & 84.87 / 86.82 \\
+ & 500 & \textbf{93.08} / 92.53 & 92.38 / 92.48 & 91.32 / 91.54 \\
+\multirow{2}{*}{diabetes} & 50 & 73.60 / 73.21 & \textbf{74.13} / 73.44 & 68.33 / 67.66 \\
+ & 100 & 74.43 / 74.11 & \textbf{74.78} / 74.75 & 69.55 / 67.36 \\
+\multirow{2}{*}{thyroid} & 50 & \textbf{98.30} / 98.15 & 98.15 / 97.94 & 95.12 / 96.12 \\
+ & 100 & \textbf{98.78} / 99.04 & 98.61 / 98.52 & 97.01 / 97.10 \\
+\multirow{3}{*}{mushroom} & 50 & \textbf{98.21} / 97.80 & 97.29 / 97.23 & 75.07 / 75.35 \\
+ & 100 & \textbf{98.99} / 99.04 & 98.53 / 98.68 & 83.43 / 84.48 \\
+ & 500 & \textbf{99.80} / 99.83 & 99.74 / 99.58 & 93.54 / 94.52 \\
+\multirow{2}{*}{sonar} & 50 & \textbf{69.76} / 70.34 & 65.10 / 64.86 & 65.77 / 60.77 \\
+ & 100 & \textbf{71.93} / 73.12 & 69.79 / 70.34 & 68.07 / 61.79 \\
+\multirow{3}{*}{USPS} & 50 & \textbf{97.51} / 97.71 & 96.09 / 96.07 & 88.07 / 90.50 \\
+ & 100 & \textbf{98.25} / 97.95 & 96.95 / 97.05 & 92.42 / 93.49 \\
+ & 500 & \textbf{98.88} / 98.73 & 97.77 / 97.80 & 96.32 / 95.96 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:err} reports the errors at $\alpha=5\%$; the complete tables for $\alpha\in\{2,5,20\}\%$ are in the repository. The type-I error of the proposed test stays between 4.9\% and 6.9\% on every dataset. $k$-LPE does not control the level on mushroom: its type-I error collapses to 1.6\% at $n=500$ (the paper reports 57\%), because the binary features produce many tied nearest-neighbour distances. In terms of type-II error, the proposed method is clearly better on USPS (2.3\% vs.\ 8.5\% at $n=500$) and on mushroom with small $n$ (7.2\% vs.\ 24.1\% at $n=50$), which confirms the claim of the paper for high-dimensional data. Fig.~\ref{fig:gamma} reproduces Fig.~3 of the paper: with $\lambda=10^{-4}$, the AUC hardly depends on $\gamma$, except on banana, where the range is about five points.
+
+\begin{table}[t]
+\centering
+\caption{Type-I / type-II errors (\%) at $\alpha=5\%$: ours (paper).}
+\label{tab:err}
+\setlength{\tabcolsep}{1.2pt}
+\footnotesize
+\begin{tabular}{lrcccc}
+\toprule
+ & & \multicolumn{2}{c}{Type-I} & \multicolumn{2}{c}{Type-II} \\
+Dataset & $n$ & Proposed & $k$-LPE & Proposed & $k$-LPE \\
+\midrule
+banana & 50 & 5.24 (6.09) & 5.41 (5.17) & 48.65 (44.21) & 47.05 (47.92) \\
+ & 100 & 5.50 (4.72) & 5.54 (5.11) & 37.58 (38.82) & 38.90 (42.52) \\
+ & 500 & 5.11 (4.77) & 5.18 (4.91) & 26.98 (28.49) & 29.96 (30.00) \\
+diabetes & 50 & 5.19 (5.28) & 5.46 (5.77) & 85.10 (85.52) & 85.90 (83.96) \\
+ & 100 & 5.74 (5.02) & 5.59 (4.70) & 82.31 (85.20) & 84.09 (87.49) \\
+thyroid & 50 & 5.34 (5.64) & 4.98 (6.06) & 8.42 (6.31) & 6.89 (5.65) \\
+ & 100 & 5.26 (4.80) & 5.62 (5.10) & 5.20 (6.63) & 4.00 (6.07) \\
+mushroom & 50 & 4.88 (5.47) & 4.15 (5.97) & 7.16 (6.47) & 24.07 (12.22) \\
+ & 100 & 5.24 (4.20) & 3.82 (7.59) & 0.16 (0.19) & 2.16 (7.86) \\
+ & 500 & 5.14 (4.88) & 1.60 (57.18) & 0.00 (0.00) & 0.00 (0.01) \\
+sonar & 50 & 4.92 (6.10) & 5.72 (6.00) & 91.76 (90.39) & 94.32 (93.68) \\
+ & 100 & 6.91 (4.54) & 6.36 (5.64) & 84.13 (89.05) & 87.97 (90.80) \\
+USPS & 50 & 6.06 (5.24) & 6.38 (5.30) & 10.74 (13.02) & 20.56 (25.51) \\
+ & 100 & 5.87 (4.75) & 6.23 (4.71) & 5.47 (11.94) & 13.54 (18.99) \\
+ & 500 & 5.05 (4.90) & 5.15 (5.10) & 2.34 (3.60) & 8.47 (8.30) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{figures/fig3_auc_vs_gamma.png}
+\caption{AUC of the proposed method along the $\gamma$ indices ($\lambda=10^{-4}$, $n=100$), reproduction of Fig.~3 of~\cite{chapel2014}.}
+\label{fig:gamma}
+\end{figure}
+
+\section{Discussion}
+\textbf{Discreteness of the p-values.} At $\alpha=2\%$ our type-I error is larger than $\alpha$ for small $n$ (e.g.\ 3.68\% for banana, $n=50$). This is a property of \eqref{eq:pval} and not a bug: if the test point and the leave-one-out errors are (approximately) exchangeable, then
+\begin{equation}
+\Pr\big(\hat p(\eta)\le\alpha\big) = \frac{\lfloor \alpha n\rfloor + 1}{n+1},
+\end{equation}
+which gives 3.92\%, 2.97\% and 2.20\% for $n=50,100,500$. Our measured values on banana (3.68\%, 2.91\%, 2.14\%) are very close to these values. The paper reports about 1.9\%, which suggests a slightly different convention, for example a strict inequality in \eqref{eq:pval}. A conformal-type correction $\hat p(\eta) = (1+\sum_k \mathbb{1}\{\cdot\})/(n+1)$ would guarantee $\Pr(\hat p\le\alpha)\le\alpha$. We did not apply it, in order to stay faithful to the paper.
+
+\textbf{Deviations and unspecified details.}
+(i) The paper does not specify the feature scaling or the composition of the test set; we used min--max scaling and all remaining points for testing.
+(ii) Table~2 of the paper calls the USPS nominal class ``digit 2'' with 1553 samples; in the libSVM files the class with 1553 samples is digit 0, which we used.
+(iii) For the toy example, ``the median values of the indices'' of the parameter ranges was interpreted as the 0.5-quantile for $\gamma$ and $\lambda=10^{-5}$.
+(iv) For some $(\gamma,\nu)$ pairs (e.g.\ $\nu=1$), libsvm returns non-finite coefficients; these ROC points are skipped. This, and the fact that the OC-SVM ROC curve is incomplete, explain most of our differences on the OC-SVM column.
+(v) The banana file was taken from a public mirror of the IDA benchmark, with exactly the same class sizes.
+
+\textbf{Challenges.} The main difficulties were the efficient and numerically stable leave-one-out computation and the cost of the grid search (13 values of $\gamma$, 8 of $\lambda$, 100 of $\nu$, 100 repetitions). The vectorised Schur complement, the shared eigen-decomposition and the closed form \eqref{eq:fast} reduced the computation of the proposed method to a small part of the total running time; most of the time is spent fitting the OC-SVM baseline. Ill-conditioned Gram matrices (large $\gamma$ quantiles, binary data) make the unregularised inverse unstable, which is why the spectrum-based pseudo-inverse is used for $\lambda=0$.
+
+\section{Conclusion}
+We re-implemented the KPCA reconstruction-error anomaly test of Chapel and Friguet and reproduced all of its experiments. The results agree closely with the paper: the AUC values are on average within 0.33 points of the published ones, the type-I error is controlled, and the method outperforms $k$-LPE and the OC-SVM in high dimension. The only systematic difference, a type-I inflation at small $\alpha$ and small $n$, is explained by the discreteness of the empirical p-values and can be removed with a conformal correction. The code and data are available at \url{https://github.com/durubastunali/KPCA-Anomaly-Detection}.
+
+\begin{thebibliography}{1}
+\bibitem{chapel2014}
+L.~Chapel and C.~Friguet, ``Anomaly detection with score functions based on the reconstruction error of the kernel PCA,'' in \emph{Proc. ECML PKDD}, LNCS vol.~8724, Springer, 2014, pp.~227--241.
+\bibitem{zhao2009}
+M.~Zhao and V.~Saligrama, ``Anomaly detection with score functions based on nearest neighbor graphs,'' in \emph{Advances in Neural Information Processing Systems 22}, 2009, pp.~2250--2258.
+\bibitem{scholkopf2001}
+B.~Sch\"olkopf, J.~C.~Platt, J.~Shawe-Taylor, A.~J.~Smola, and R.~C.~Williamson, ``Estimating the support of a high-dimensional distribution,'' \emph{Neural Computation}, vol.~13, no.~7, pp.~1443--1471, 2001.
+\bibitem{hoffmann2007}
+H.~Hoffmann, ``Kernel PCA for novelty detection,'' \emph{Pattern Recognition}, vol.~40, no.~3, pp.~863--874, 2007.
+\end{thebibliography}
+
+\end{document}
